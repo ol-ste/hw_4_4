@@ -29,6 +29,7 @@
 
 #define SENSOR_HOST SPI2_HOST
 #define FRAME_LEN   4
+#define CMD_LEN     1
 
 /* Команди (мають збігатися з кодом STM32) */
 #define CMD_NOP       0x00
@@ -85,44 +86,55 @@ void app_main(void) {
     uint8_t        last_cmd = CMD_NOP;
 
     ESP_LOGI(TAG, "SPI sensor emulator ready");
+    uint8_t next_len = CMD_LEN;
 
     while (1) {
         spi_slave_transaction_t t = {
-            .length    = FRAME_LEN * 8, /* у бітах */
+            .length    = next_len * 8,
             .tx_buffer = tx,
             .rx_buffer = rx,
         };
         memset(rx, 0, sizeof(rx));
         ESP_ERROR_CHECK(spi_slave_queue_trans(SENSOR_HOST, &t, portMAX_DELAY));
 
-        /* лог пишемо вже після того, як slave готовий до наступного кадру */
-        if (last_cmd != CMD_NOP) {
-            ESP_LOGI(TAG, "command 0x%02X", last_cmd);
-        }
-
         /* задача спить, доки переривання SPI не завершить транзакцію */
         spi_slave_transaction_t *done;
         ESP_ERROR_CHECK(spi_slave_get_trans_result(SENSOR_HOST, &done, portMAX_DELAY));
 
-        last_cmd    = CMD_NOP;
-        uint8_t cmd = (done->trans_len == FRAME_LEN * 8) ? rx[0] : CMD_NOP;
+        if (done->trans_len != next_len * 8) {
+            next_len = CMD_LEN;
+            continue;
+        }
 
-        memset(tx, 0, sizeof(tx));
-        switch (cmd) {
-        case CMD_NOP: /* master щойно забрав відповідь */
-            break;
-        case CMD_READ_TEMP:
-            build_response(tx, cmd, (uint16_t)emulate_temperature());
-            last_cmd = cmd;
-            break;
-        case CMD_READ_ID:
-            build_response(tx, cmd, SENSOR_ID);
-            last_cmd = cmd;
-            break;
-        default:
-            build_response(tx, RSP_UNKNOWN, 0);
-            last_cmd = cmd;
-            break;
+        if (next_len == CMD_LEN) {
+            uint8_t cmd = rx[0];
+
+            memset(tx, 0, sizeof(tx));
+            switch (cmd) {
+            case CMD_NOP: /* master щойно забрав відповідь */
+                break;
+            case CMD_READ_TEMP:
+                build_response(tx, cmd, (uint16_t)emulate_temperature());
+                last_cmd = cmd;
+                break;
+            case CMD_READ_ID:
+                build_response(tx, cmd, SENSOR_ID);
+                last_cmd = cmd;
+                break;
+            default:
+                build_response(tx, RSP_UNKNOWN, 0);
+                last_cmd = cmd;
+                break;
+            }
+            next_len = FRAME_LEN;
+        } else {
+            /* лог пишемо вже після того, як slave готовий до наступного кадру */
+            if (last_cmd != CMD_NOP) {
+                ESP_LOGI(TAG, "command 0x%02X", last_cmd);
+            }
+
+            last_cmd = CMD_NOP;
+            next_len = CMD_LEN;
         }
     }
 }

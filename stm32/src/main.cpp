@@ -148,12 +148,12 @@ static void SPI1_Init(void) {
 
 /* Передає й одночасно приймає один кадр у режимі переривань.
    Поки передача триває, процесор спить у __WFI(). */
-static bool spi_frame(uint8_t *tx, uint8_t *rx) {
+static bool spi_frame(uint8_t *tx, uint8_t *rx, uint16_t len) {
     spi_state = SPI_XFER_BUSY; /* ДО запуску, бо переривання може спрацювати одразу */
     HAL_GPIO_WritePin(CS_PORT, CS_PIN, GPIO_PIN_RESET);
 
-    if (HAL_SPI_TransmitReceive_IT(&hspi1, tx, rx, FRAME_LEN) != HAL_OK) {
-        HAL_GPIO_WritePin(CS_PORT, CS_PIN, GPIO_PIN_RESET);
+    if (HAL_SPI_TransmitReceive_IT(&hspi1, tx, rx, len) != HAL_OK) {
+        HAL_GPIO_WritePin(CS_PORT, CS_PIN, GPIO_PIN_SET);
         return false;
     }
 
@@ -174,17 +174,16 @@ static bool spi_frame(uint8_t *tx, uint8_t *rx) {
 /* Надсилає команду і забирає 16-бітну відповідь.
    Повертає false, якщо обмін не вдався або відповідь пошкоджена. */
 static bool sensor_command(uint8_t cmd, uint16_t *value) {
-    uint8_t tx[FRAME_LEN] = {cmd, 0, 0, 0};
-    uint8_t rx[FRAME_LEN] = {0};
-
-    if (!spi_frame(tx, rx)) {
+    uint8_t tx_cmd = cmd;
+    uint8_t rx_cmd = 0;
+    if (!spi_frame(&tx_cmd, &rx_cmd, 1)) {
         return false;
     }
     HAL_Delay(SLAVE_PREPARE_MS);
 
-    tx[0] = CMD_NOP;
-
-    if (!spi_frame(tx, rx)) {
+    uint8_t tx[FRAME_LEN] = {CMD_NOP, 0, 0, 0};
+    uint8_t rx[FRAME_LEN] = {0};
+    if (!spi_frame(tx, rx, FRAME_LEN)) {
         return false;
     }
     HAL_Delay(SLAVE_PREPARE_MS);
